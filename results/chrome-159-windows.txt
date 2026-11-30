@@ -1,0 +1,15 @@
+User agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36
+Page: http://127.0.0.1:8765/index.html
+Time (UTC): 2026-11-30T13:18:33.910Z
+
+1.1 PASS generateKey Ed25519 (extractable false) :: key pair generated
+1.2 PASS sign :: 64-byte signature
+1.3 PASS verify :: verify returned true
+1.4 PASS verify rejects a corrupted signature :: verify returned false
+1.5 PASS non-extractable private key refuses pkcs8 export :: InvalidAccessError: Failed to execute 'exportKey' on 'SubtleCrypto': key is not extractable
+1.6 PASS public key exports as spki (44 bytes, Ed25519 OID) :: 44 bytes
+2.1 PASS importKey("spki", X25519 OID, "Ed25519") is rejected :: DataError: DataError
+2.2 PASS importKey("pkcs8", X25519 OID, "Ed25519") is rejected :: DataError: DataError
+3.1 PASS importKey("spki", Ed25519 OID) imports :: imported as Ed25519
+3.2 PASS importKey("pkcs8", Ed25519 OID) imports :: imported as Ed25519
+4.1 PASS importKey("spki", Ed25519 OID, "X25519") is rejected :: DataError: DataError

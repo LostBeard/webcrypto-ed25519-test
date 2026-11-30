@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WebCrypto Ed25519 test</title>
+<style>
+  :root { --bg: #ffffff; --fg: #1b1f24; --muted: #57606a; --line: #d0d7de; --pass: #1a7f37; --fail: #cf222e; --note: #9a6700; --code: #f6f8fa; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #0d1117; --fg: #e6edf3; --muted: #8d96a0; --line: #30363d; --pass: #3fb950; --fail: #f85149; --note: #d29922; --code: #161b22; } }
+  body { background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0 auto; max-width: 980px; padding: 16px; }
+  h1 { font-size: 1.4rem; margin: 0 0 4px; }
+  p { color: var(--muted); margin: 4px 0 12px; }
+  table { border-collapse: collapse; width: 100%; margin: 12px 0; }
+  th, td { border-bottom: 1px solid var(--line); padding: 6px 8px; text-align: left; vertical-align: top; }
+  th { font-weight: 600; }
+  .PASS { color: var(--pass); font-weight: 600; } .FAIL { color: var(--fail); font-weight: 600; } .NOTE { color: var(--note); font-weight: 600; }
+  pre { background: var(--code); border: 1px solid var(--line); padding: 10px; overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
+  button { font: inherit; padding: 6px 14px; cursor: pointer; }
+  .wrap { overflow-x: auto; }
+</style>
+</head>
+<body>
+<h1>WebCrypto Ed25519 test</h1>
+<p>Plain WebCrypto, no libraries. Section 1 checks Ed25519 support. Section 2 checks that an SPKI or PKCS#8 key carrying the X25519 OID (1.3.101.110) is
+rejected when imported as Ed25519, which the WebCrypto spec requires (the key's algorithm identifier must be id-Ed25519, 1.3.101.112, else DataError).
+Section 3 is the control: the same key bytes with the Ed25519 OID must import.</p>
+<button id="run">Run again</button> <button id="copy">Copy results</button>
+<div class="wrap"><table><thead><tr><th>#</th><th>Test</th><th>Result</th><th>Detail</th></tr></thead><tbody id="rows"></tbody></table></div>
+<pre id="report">running...</pre>
+<script>
+const subtle = globalThis.crypto && crypto.subtle;
+const hex = h => Uint8Array.from(h.match(/../g).map(b => parseInt(b, 16)));
+const cat = (...a) => { const n = a.reduce((s, x) => s + x.length, 0), o = new Uint8Array(n); let i = 0; for (const x of a) { o.set(x, i); i += x.length; } return o; };
+// RFC 8410 encodings: SPKI = SEQ{ SEQ{ OID }, BIT STRING(32 bytes) }; PKCS#8 = SEQ{ INT 0, SEQ{ OID }, OCTET STRING{ OCTET STRING(32-byte seed) } }
+const OID_ED25519 = '2b6570', OID_X25519 = '2b656e';
+const spki = (oid, pub) => cat(hex('302a3005' + '0603' + oid + '032100'), pub);
+const pkcs8 = (oid, seed) => cat(hex('302e020100' + '3005' + '0603' + oid + '04220420'), seed);
+const results = [];
+function row(id, name, result, detail) { results.push({ id, name, result, detail }); }
+async function attempt(fn) { try { return { ok: true, value: await fn() }; } catch (e) { return { ok: false, error: (e && e.name ? e.name : 'Error') + ': ' + (e && e.message ? e.message : String(e)) }; } }
+
+async function run() {
+  results.length = 0;
+  if (!subtle) { row('0', 'crypto.subtle present', 'FAIL', 'crypto.subtle is unavailable (an https page is required)'); return render(); }
+  // ---- 1. support
+  const gen = await attempt(() => subtle.generateKey({ name: 'Ed25519' }, false, ['sign', 'verify']));
+  row('1.1', 'generateKey Ed25519 (extractable false)', gen.ok ? 'PASS' : 'FAIL', gen.ok ? 'key pair generated' : gen.error);
+  if (gen.ok) {
+    const msg = new TextEncoder().encode('webcrypto-ed25519-test');
+    const sig = await attempt(() => subtle.sign({ name: 'Ed25519' }, gen.value.privateKey, msg));
+    row('1.2', 'sign', sig.ok && new Uint8Array(sig.value).length === 64 ? 'PASS' : 'FAIL', sig.ok ? `${new Uint8Array(sig.value).length}-byte signature` : sig.error);
+    if (sig.ok) {
+      const ver = await attempt(() => subtle.verify({ name: 'Ed25519' }, gen.value.publicKey, sig.value, msg));
+      row('1.3', 'verify', ver.ok && ver.value === true ? 'PASS' : 'FAIL', ver.ok ? `verify returned ${ver.value}` : ver.error);
+      const bad = new Uint8Array(sig.value); bad[0] ^= 1;
+      const ver2 = await attempt(() => subtle.verify({ name: 'Ed25519' }, gen.value.publicKey, bad, msg));
+      row('1.4', 'verify rejects a corrupted signature', ver2.ok && ver2.value === false ? 'PASS' : 'FAIL', ver2.ok ? `verify returned ${ver2.value}` : ver2.error);
+    }
+    const exp = await attempt(() => subtle.exportKey('pkcs8', gen.value.privateKey));
+    row('1.5', 'non-extractable private key refuses pkcs8 export', !exp.ok ? 'PASS' : 'FAIL', exp.ok ? 'exported (must be refused)' : exp.error);
+    const pub = await attempt(() => subtle.exportKey('spki', gen.value.publicKey));
+    row('1.6', 'public key exports as spki (44 bytes, Ed25519 OID)', pub.ok && new Uint8Array(pub.value).length === 44 && new Uint8Array(pub.value)[8] === 0x70 ? 'PASS' : 'FAIL',
+      pub.ok ? `${new Uint8Array(pub.value).length} bytes` : pub.error);
+  }
+  // A real Ed25519 key's bytes, reused with each OID (the key bytes are identical, only the algorithm identifier differs).
+  const ext = await attempt(() => subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']));
+  let pubBytes = null, seedBytes = null;
+  if (ext.ok) {
+    const s = await attempt(() => subtle.exportKey('spki', ext.value.publicKey));
+    const p = await attempt(() => subtle.exportKey('pkcs8', ext.value.privateKey));
+    if (s.ok) pubBytes = new Uint8Array(s.value).slice(12);
+    if (p.ok) seedBytes = new Uint8Array(p.value).slice(16);
+  }
+  if (!pubBytes || !seedBytes) {
+    // No Ed25519 support: still test the OID check with fixed bytes (RFC 8032 test 1 key).
+    seedBytes = hex('9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60');
+    pubBytes = hex('d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a');
+  }
+  // ---- 2. X25519 OID imported as Ed25519 must be refused (DataError)
+  const s2 = await attempt(() => subtle.importKey('spki', spki(OID_X25519, pubBytes), { name: 'Ed25519' }, true, ['verify']));
+  row('2.1', 'importKey("spki", X25519 OID, "Ed25519") is rejected', !s2.ok ? 'PASS' : 'FAIL', s2.ok ? `ACCEPTED as ${s2.value.algorithm.name} (spec: DataError)` : s2.error);
+  const p2 = await attempt(() => subtle.importKey('pkcs8', pkcs8(OID_X25519, seedBytes), { name: 'Ed25519' }, true, ['sign']));
+  row('2.2', 'importKey("pkcs8", X25519 OID, "Ed25519") is rejected', !p2.ok ? 'PASS' : 'FAIL', p2.ok ? `ACCEPTED as ${p2.value.algorithm.name} (spec: DataError)` : p2.error);
+  if (s2.ok && p2.ok) {
+    const msg = new TextEncoder().encode('x');
+    const sg = await attempt(() => subtle.sign({ name: 'Ed25519' }, p2.value, msg));
+    const vf = sg.ok ? await attempt(() => subtle.verify({ name: 'Ed25519' }, s2.value, sg.value, msg)) : null;
+    row('2.3', 'the wrongly accepted keys are usable', 'NOTE', sg.ok ? `sign works; verify returned ${vf && vf.ok ? vf.value : vf && vf.error}` : `sign failed: ${sg.error}`);
+  }
+  // ---- 3. control: the same bytes with the Ed25519 OID import
+  const s3 = await attempt(() => subtle.importKey('spki', spki(OID_ED25519, pubBytes), { name: 'Ed25519' }, true, ['verify']));
+  row('3.1', 'importKey("spki", Ed25519 OID) imports', s3.ok ? 'PASS' : 'FAIL', s3.ok ? `imported as ${s3.value.algorithm.name}` : s3.error);
+  const p3 = await attempt(() => subtle.importKey('pkcs8', pkcs8(OID_ED25519, seedBytes), { name: 'Ed25519' }, true, ['sign']));
+  row('3.2', 'importKey("pkcs8", Ed25519 OID) imports', p3.ok ? 'PASS' : 'FAIL', p3.ok ? `imported as ${p3.value.algorithm.name}` : p3.error);
+  // ---- 4. the mirror case, for completeness: Ed25519 OID imported as X25519
+  const s4 = await attempt(() => subtle.importKey('spki', spki(OID_ED25519, pubBytes), { name: 'X25519' }, true, []));
+  row('4.1', 'importKey("spki", Ed25519 OID, "X25519") is rejected', !s4.ok ? 'PASS' : 'FAIL', s4.ok ? `ACCEPTED as ${s4.value.algorithm.name} (spec: DataError)` : s4.error);
+  render();
+}
+function render() {
+  document.getElementById('rows').innerHTML = results.map(r => `<tr><td>${r.id}</td><td>${r.name}</td><td class="${r.result}">${r.result}</td><td>${r.detail.replace(/</g, '&lt;')}</td></tr>`).join('');
+  const lines = [`User agent: ${navigator.userAgent}`, `Page: ${location.href}`, `Time (UTC): ${new Date().toISOString()}`, ''];
+  for (const r of results) lines.push(`${r.id} ${r.result.padEnd(4)} ${r.name} :: ${r.detail}`);
+  document.getElementById('report').textContent = lines.join('\n');
+}
+document.getElementById('run').onclick = run;
+document.getElementById('copy').onclick = () => navigator.clipboard.writeText(document.getElementById('report').textContent);
+run();
+</script>
+</body>
+</html>
