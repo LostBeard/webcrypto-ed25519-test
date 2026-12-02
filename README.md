@@ -24,6 +24,8 @@ is the algorithm identifier.
 In Firefox the wrongly imported private key is accepted at import and only fails later, at `sign`, with `OperationError`, so the error appears
 far from its cause. Full reports: [`results/`](results/).
 
+Reported to Mozilla: [Bugzilla 2100611](https://bugzilla.mozilla.org/show_bug.cgi?id=2100611).
+
 Found while hardening [SpawnDev.SpawnJS.Cryptography](https://github.com/LostBeard/SpawnDev.SpawnJS.Cryptography) 2.1.6, which now validates the
 RFC 8410 encoding itself before calling WebCrypto, so malformed keys fail the same way in every browser and on .NET.
 
